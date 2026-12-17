@@ -49,13 +49,13 @@ export default function CostosMenuPage() {
                         <p>Seguimiento detallado a la fluctuación de precios de materias primas.</p>
                     </Link>
 
-                    <div className="nav-card card" style={{ opacity: 0.6, cursor: 'not-allowed' }}>
-                        <div className="icon-wrapper" style={{ filter: 'grayscale(100%)' }}>
+                    <Link href="/costos/variacion?sapPrices=1" className="nav-card card">
+                        <div className="icon-wrapper">
                             <DollarSign size={32} />
                         </div>
                         <h2>Lista de precios</h2>
-                        <p>Próximamente. Consulta de tarifas oficiales de proveedores homologados.</p>
-                    </div>
+                        <p>Revisa diferencias y actualiza las listas de precios de SAP.</p>
+                    </Link>
                 </div>
             </div>
         </div>
