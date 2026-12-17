@@ -78,6 +78,19 @@ interface MsStatus {
     expiresAt?: string
 }
 
+interface SapPricePreview {
+    rowId: string
+    documentNumber: string | null
+    itemCode: string
+    itemName: string | null
+    priceList: number
+    currentPrice: number
+    proposedPrice: number
+    currency: string | null
+    success?: boolean
+    error?: string
+}
+
 const CHART_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6', '#f97316']
 const PAGE_SIZE = 50
 const ORIGEN_COLOR: Record<string, string> = { Nacional: '#10b981', Exterior: '#6366f1' }
@@ -548,6 +561,11 @@ function VariacionCostosContent() {
     const [archivoPage, setArchivoPage] = useState(1)
     const [archivoFilters, setArchivoFilters] = useState<Record<string, string[]>>({})
     const [archivoSortTotalLinea, setArchivoSortTotalLinea] = useState<'asc' | 'desc' | null>(null)
+    const [sapSelectedIds, setSapSelectedIds] = useState<Set<string>>(new Set())
+    const [sapPreview, setSapPreview] = useState<SapPricePreview[] | null>(null)
+    const [sapProcessing, setSapProcessing] = useState(false)
+    const [sapApplyingRowId, setSapApplyingRowId] = useState<string | null>(null)
+    const [sapError, setSapError] = useState<string | null>(null)
 
     const [fProveedor, setFProveedor] = useState('')
     const [fItem, setFItem] = useState('')
@@ -605,6 +623,10 @@ function VariacionCostosContent() {
         const error = searchParams.get('msError')
         if (connected) { setMsMsg(`Cuenta conectada: ${connected}`); setTab('archivo') }
         else if (error) { setMsMsg(`Error: ${error}`); setTab('archivo') }
+        else if (searchParams.get('sapPrices') === '1') {
+            setTab('analisis')
+            setVistaAnalizarActiva('ordenes_compra')
+        }
     }, [searchParams])
 
     const handleRevisarCorreos = async () => {
@@ -784,6 +806,95 @@ function VariacionCostosContent() {
         return aplicarFiltrosOC(ordenesCompraBase, ocFilters)
             .sort((a, b) => Math.abs((b.precio ?? 0) - (b.precio_lista_precios ?? 0)) - Math.abs((a.precio ?? 0) - (a.precio_lista_precios ?? 0)))
     }, [ordenesCompraBase, ocFilters])
+
+    const ocEsActualizable = (row: VariacionRow) =>
+        !!row.cod_item && Number.isInteger(Number(row.numero_lista_precio)) && Number(row.numero_lista_precio) > 0 && (row.precio ?? 0) > 0
+
+    const ocActualizablesVisibles = ordenesCompraOrdenadas.filter(ocEsActualizable)
+    const todosOcVisiblesSeleccionados = ocActualizablesVisibles.length > 0 && ocActualizablesVisibles.every(row => sapSelectedIds.has(row.id))
+
+    const toggleSapRow = (id: string, selected: boolean) => {
+        setSapSelectedIds(current => {
+            const next = new Set(current)
+            if (selected) next.add(id)
+            else next.delete(id)
+            return next
+        })
+    }
+
+    const toggleTodosSapVisibles = (selected: boolean) => {
+        setSapSelectedIds(current => {
+            const next = new Set(current)
+            ocActualizablesVisibles.forEach(row => selected ? next.add(row.id) : next.delete(row.id))
+            return next
+        })
+    }
+
+    const abrirVistaPreviaSap = async () => {
+        setSapProcessing(true)
+        setSapError(null)
+        try {
+            const res = await fetch('/api/costos/sap-precios', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'preview',
+                    changes: Array.from(sapSelectedIds).map(rowId => ({ rowId })),
+                }),
+            })
+            const json = await res.json()
+            if (!res.ok) throw new Error(json.error || 'No fue posible consultar los precios actuales en SAP.')
+            setSapPreview(json.results as SapPricePreview[])
+        } catch (error) {
+            setSapError(error instanceof Error ? error.message : 'No fue posible consultar SAP.')
+        } finally {
+            setSapProcessing(false)
+        }
+    }
+
+    const aplicarCambioSap = async (item: SapPricePreview) => {
+        setSapApplyingRowId(item.rowId)
+        setSapError(null)
+        try {
+            const res = await fetch('/api/costos/sap-precios', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'apply',
+                    changes: [{
+                        rowId: item.rowId,
+                        newPrice: item.proposedPrice,
+                        expectedPrice: item.currentPrice,
+                    }],
+                }),
+            })
+            const json = await res.json()
+            if (!res.ok) throw new Error(json.error || 'No fue posible actualizar los precios en SAP.')
+            const result = (json.results as SapPricePreview[])[0]
+            if (!result) throw new Error('SAP no devolvió el resultado del artículo.')
+
+            setSapPreview(current => current?.map(currentItem => {
+                return currentItem.rowId === item.rowId
+                    ? { ...currentItem, success: result.success, error: result.error }
+                    : currentItem
+            }) || null)
+            if (result.success) {
+                setRows(current => current.map(row => row.id === item.rowId
+                    ? { ...row, precio_lista_precios: item.proposedPrice, estado: 'Finalizado' }
+                    : row
+                ))
+                setSapSelectedIds(current => {
+                    const next = new Set(current)
+                    next.delete(item.rowId)
+                    return next
+                })
+            }
+        } catch (error) {
+            setSapError(error instanceof Error ? error.message : 'No fue posible actualizar SAP.')
+        } finally {
+            setSapApplyingRowId(null)
+        }
+    }
 
     const totalRegistros = filtered.length
     const incrementos = filtered.filter(r => (r.porc_variacion ?? 0) > 0).length
@@ -1151,22 +1262,47 @@ function VariacionCostosContent() {
                                 <h2 style={{ margin: 0, fontSize: '1rem' }}>
                                     Órdenes de Compra con diferencia vs precio de lista ({ordenesCompraOrdenadas.length.toLocaleString('es-CO')} de {ordenesCompraBase.length.toLocaleString('es-CO')})
                                 </h2>
-                                {(ocFilters.proveedor.length > 0 || ocFilters.item.length > 0) && (
-                                    <button className="action-btn" style={{ fontSize: '0.78rem' }} onClick={() => setOcFilters({ proveedor: [], item: [] })}>Limpiar filtros</button>
-                                )}
+                                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                    {(ocFilters.proveedor.length > 0 || ocFilters.item.length > 0) && (
+                                        <button className="action-btn" style={{ fontSize: '0.78rem' }} onClick={() => setOcFilters({ proveedor: [], item: [] })}>Limpiar filtros</button>
+                                    )}
+                                    <button
+                                        className="action-btn"
+                                        style={{ fontSize: '0.78rem', background: sapSelectedIds.size ? 'hsl(var(--primary))' : undefined, color: sapSelectedIds.size ? '#f5f1ea' : undefined }}
+                                        disabled={sapSelectedIds.size === 0 || sapProcessing}
+                                        onClick={abrirVistaPreviaSap}
+                                    >
+                                        {sapProcessing ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+                                        Actualizar en SAP ({sapSelectedIds.size})
+                                    </button>
+                                </div>
                             </div>
                             <p style={{ margin: '0 0 1.25rem', fontSize: '0.78rem', color: 'hsl(var(--muted-foreground))' }}>
                                 Órdenes de Compra cuyo precio no coincide con el precio de lista SAP, ordenadas por mayor diferencia. Solo incluye registros sincronizados desde el 21 de octubre de 2026 en adelante (el histórico previo no se filtra aquí). Los filtros se cruzan entre sí.
                             </p>
+                            {sapError && !sapPreview && (
+                                <div style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: '0.6rem', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', color: '#ef4444', fontSize: '0.8rem' }}>
+                                    {sapError}
+                                </div>
+                            )}
                             <div className="admin-table-container">
                                 <table>
                                     <thead>
                                         <tr>
+                                            <th style={{ width: 36 }}>
+                                                <input
+                                                    type="checkbox"
+                                                    aria-label="Seleccionar órdenes visibles"
+                                                    checked={todosOcVisiblesSeleccionados}
+                                                    onChange={event => toggleTodosSapVisibles(event.target.checked)}
+                                                />
+                                            </th>
                                             <th></th><th># Documento</th><th>Código</th><th>Proveedor</th><th>Ítem</th>
                                             <th>Precio Orden</th><th>Precio Lista</th><th>Diferencia</th>
                                             <th style={{ minWidth: 180 }}>Observación</th>
                                         </tr>
                                         <tr>
+                                            <th></th>
                                             <th></th>
                                             <th></th>
                                             <th></th>
@@ -1181,13 +1317,24 @@ function VariacionCostosContent() {
                                     </thead>
                                     <tbody>
                                         {ordenesCompraOrdenadas.length === 0 ? (
-                                            <tr><td colSpan={9} style={{ textAlign: 'center', padding: '2rem', opacity: 0.5 }}>Sin órdenes de compra con diferencia de precio con estos filtros.</td></tr>
+                                            <tr><td colSpan={10} style={{ textAlign: 'center', padding: '2rem', opacity: 0.5 }}>Sin órdenes de compra con diferencia de precio con estos filtros.</td></tr>
                                         ) : ordenesCompraOrdenadas.map(r => {
                                             const expanded = expandedPendienteId === r.id
                                             const diferencia = (r.precio ?? 0) - (r.precio_lista_precios ?? 0)
+                                            const actualizable = ocEsActualizable(r)
                                             return (
                                                 <Fragment key={r.id}>
                                                     <tr>
+                                                        <td>
+                                                            <input
+                                                                type="checkbox"
+                                                                aria-label={`Seleccionar ${r.cod_item || 'fila'}`}
+                                                                checked={sapSelectedIds.has(r.id)}
+                                                                disabled={!actualizable}
+                                                                title={actualizable ? 'Seleccionar para actualizar en SAP' : 'Falta artículo, lista o precio válido'}
+                                                                onChange={event => toggleSapRow(r.id, event.target.checked)}
+                                                            />
+                                                        </td>
                                                         <td style={{ cursor: 'pointer' }} onClick={() => setExpandedPendienteId(expanded ? null : r.id)}>
                                                             {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                                                         </td>
@@ -1215,7 +1362,7 @@ function VariacionCostosContent() {
                                                     </tr>
                                                     {expanded && (
                                                         <tr>
-                                                            <td colSpan={9} style={{ background: 'hsla(204, 38%, 24%, 0.03)' }}>
+                                                            <td colSpan={10} style={{ background: 'hsla(204, 38%, 24%, 0.03)' }}>
                                                                 <div style={{ padding: '0.75rem 0.5rem', fontSize: '0.85rem' }}>
                                                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
                                                                         <div><strong>Fecha:</strong> {fmtDate(r.fecha_correo)}</div>
@@ -1653,6 +1800,96 @@ function VariacionCostosContent() {
                         )}
                     </div>
                 </>
+            )}
+
+            {sapPreview && createPortal(
+                <div style={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.65)', zIndex: 10000, padding: '1.5rem' }}>
+                    <div className="animate-scale-in" style={{ background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 16, width: 'min(960px, 100%)', maxHeight: '90vh', overflow: 'auto', padding: '1.5rem', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.45)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start', marginBottom: '1rem' }}>
+                            <div>
+                                <h2 style={{ margin: 0, fontSize: '1.15rem' }}>
+                                    Aprobar precios por artículo
+                                </h2>
+                                <p style={{ margin: '0.35rem 0 0', fontSize: '0.8rem', color: 'hsl(var(--muted-foreground))' }}>
+                                    El precio de la orden se propone automáticamente. Revísalo o edítalo y aprueba cada artículo por separado.
+                                </p>
+                            </div>
+                            <button className="action-btn" disabled={sapProcessing || !!sapApplyingRowId} onClick={() => { setSapPreview(null); setSapError(null) }} aria-label="Cerrar">×</button>
+                        </div>
+
+                        {sapError && (
+                            <div style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: '0.6rem', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', color: '#ef4444', fontSize: '0.8rem' }}>
+                                {sapError}
+                            </div>
+                        )}
+
+                        <div className="admin-table-container">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Documento</th><th>Artículo</th><th>Lista</th><th>Moneda</th>
+                                        <th>Precio actual SAP</th><th>Nuevo precio</th><th>Resultado</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {sapPreview.map((item, index) => (
+                                        <tr key={item.rowId}>
+                                            <td>{item.documentNumber || '—'}</td>
+                                            <td>
+                                                <strong>{item.itemCode}</strong>
+                                                <div style={{ fontSize: '0.72rem', opacity: 0.65 }}>{item.itemName || '—'}</div>
+                                            </td>
+                                            <td>{item.priceList}</td>
+                                            <td>{item.currency || '—'}</td>
+                                            <td>{fmt(item.currentPrice)}</td>
+                                            <td>
+                                                <input
+                                                    type="number"
+                                                    className="form-control"
+                                                    style={{ minWidth: 130, padding: '0.4rem 0.55rem' }}
+                                                    min="0.0001"
+                                                    step="0.0001"
+                                                    value={item.proposedPrice}
+                                                    disabled={sapProcessing || !!sapApplyingRowId || item.success === true}
+                                                    onChange={event => {
+                                                        const value = Number(event.target.value)
+                                                        setSapPreview(current => current?.map((row, rowIndex) => rowIndex === index ? { ...row, proposedPrice: value } : row) || null)
+                                                    }}
+                                                />
+                                            </td>
+                                            <td style={{ fontSize: '0.78rem', minWidth: 180, maxWidth: 280 }}>
+                                                {item.success === true ? (
+                                                    <span style={{ color: '#10b981', fontWeight: 600 }}>Actualizado en SAP</span>
+                                                ) : (
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', alignItems: 'flex-start' }}>
+                                                        {item.success === false && <span style={{ color: '#ef4444' }}>{item.error || 'No se pudo actualizar'}</span>}
+                                                        <button
+                                                            className="action-btn"
+                                                            style={{ background: 'hsl(var(--primary))', color: '#f5f1ea', border: 'none', fontWeight: 600, fontSize: '0.75rem' }}
+                                                            disabled={sapProcessing || !!sapApplyingRowId || !Number.isFinite(item.proposedPrice) || item.proposedPrice <= 0}
+                                                            onClick={() => aplicarCambioSap(item)}
+                                                        >
+                                                            {sapApplyingRowId === item.rowId
+                                                                ? <><Loader2 size={13} className="spin" /> Actualizando…</>
+                                                                : item.success === false ? 'Reintentar artículo' : 'Aprobar artículo'}
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.25rem' }}>
+                            <button className="action-btn" disabled={sapProcessing || !!sapApplyingRowId} onClick={() => { setSapPreview(null); setSapError(null) }}>
+                                Cerrar
+                            </button>
+                        </div>
+                    </div>
+                </div>,
+                document.body
             )}
 
             {confirmCambioEstado && createPortal(
