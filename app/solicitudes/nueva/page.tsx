@@ -218,7 +218,7 @@ export default function NewRequestPage() {
         fetchData()
     }, [supabase])
 
-    const isValid = form.priority && form.cost_center_id && form.account_id && form.title && form.quantity && Number(form.quantity) > 0 && form.approver_email
+    const isValid = form.priority && form.cost_center_id && form.account_id && form.title && form.quantity && Number(form.quantity) > 0 && form.approver_email && form.estimated_budget !== '' && Number(form.estimated_budget) > 0
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -502,10 +502,10 @@ export default function NewRequestPage() {
                             />
                         </div>
                         <div className="form-group" style={{ marginTop: '1.5rem' }}>
-                            <label>Presupuesto Estimado (Opcional)</label>
+                            <label>Presupuesto Estimado *</label>
                             <input
                                 type="number" className="form-control" placeholder="0.00"
-                                step="0.01"
+                                step="0.01" min="0.01" required
                                 value={form.estimated_budget} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, estimated_budget: e.target.value })}
                             />
                             <small style={{ color: '#888', fontSize: '0.8rem', marginTop: '4px', display: 'block' }}>

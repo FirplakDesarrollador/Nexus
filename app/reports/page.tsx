@@ -10,7 +10,7 @@ import {
     PieChart, Pie, Cell, LineChart, Line, Area, AreaChart
 } from 'recharts'
 
-const COLORS: Record<string, string> = { Saving: '#10b981', Avoidance: '#f59e0b', 'Cost Overrun': '#ef4444' }
+const COLORS: Record<string, string> = { Saving: '#10b981', Avoidance: '#f59e0b', 'Cost Overrun': '#ef4444', 'No aplica': '#94a3b8' }
 const CHART_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6', '#f97316']
 
 const fmt = (n: number) => `$${Math.round(n).toLocaleString('es-CO')}`
@@ -61,6 +61,7 @@ export default function ReportsPage() {
     const savingCount = closedData.filter(r => getCierre(r)?.tipo_resultado === 'Saving').length
     const avoidanceCount = closedData.filter(r => getCierre(r)?.tipo_resultado === 'Avoidance').length
     const overrunCount = closedData.filter(r => getCierre(r)?.tipo_resultado === 'Cost Overrun').length
+    const noAplicaCount = closedData.filter(r => getCierre(r)?.tipo_resultado === 'No aplica').length
 
     // ── Chart Data ────────────────────────────────────────────────────
 
@@ -76,6 +77,7 @@ export default function ReportsPage() {
         { name: 'Saving', value: savingCount },
         { name: 'Avoidance', value: avoidanceCount },
         { name: 'Cost Overrun', value: overrunCount },
+        { name: 'No aplica', value: noAplicaCount },
     ].filter(d => d.value > 0)
 
     // 3. Area: Gasto acumulado en el tiempo
@@ -155,6 +157,13 @@ export default function ReportsPage() {
                     <div>
                         <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.05em', opacity: 0.6 }}>Cost Overrun (Sobrecosto)</div>
                         <div style={{ fontWeight: 700, fontSize: '1.6rem', color: '#ef4444' }}>{overrunCount}</div>
+                    </div>
+                </div>
+                <div style={{ ...sectionStyle, display: 'flex', alignItems: 'center', gap: '1rem', border: '1px solid #94a3b833' }}>
+                    <Package size={28} color="#94a3b8" />
+                    <div>
+                        <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.05em', opacity: 0.6 }}>No aplica (Compra normal)</div>
+                        <div style={{ fontWeight: 700, fontSize: '1.6rem', color: '#94a3b8' }}>{noAplicaCount}</div>
                     </div>
                 </div>
             </div>

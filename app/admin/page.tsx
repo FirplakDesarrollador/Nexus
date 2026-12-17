@@ -502,11 +502,23 @@ export default function AdminDashboard() {
 
             {/* Modal Cierre de Compra */}
             {showCierreModal && selectedRequest && (() => {
-                const presupuesto = selectedRequest.presupuesto_estimado || 0
+                const tienePresupuesto = selectedRequest.presupuesto_estimado != null
+                const presupuesto = Number(selectedRequest.presupuesto_estimado) || 0
                 const valorCompra = parseFloat(cierreForm.valor_total_compra) || 0
                 const diferencia = presupuesto - valorCompra
                 const tipo = cierreForm.tipo_resultado
                 const hasValues = cierreForm.valor_total_compra !== ''
+                // "No aplica" = compra normal (sin saving ni avoidance negociado): solo se
+                // compara contra el presupuesto que dejó el solicitante para ver si quedó por
+                // debajo (ahorro) o por encima (sobrecosto).
+                const esNoAplica = tipo === 'No aplica'
+                const colorResultado = esNoAplica
+                    ? (diferencia >= 0 ? '#10b981' : '#ef4444')
+                    : tipo === 'Cost Overrun' ? '#ef4444' : tipo === 'Saving' ? '#10b981' : '#f59e0b'
+                const etiquetaResultado = esNoAplica
+                    ? (diferencia >= 0 ? 'Ahorro vs presupuesto' : 'Sobrecosto vs presupuesto')
+                    : tipo
+                const bajaCosto = esNoAplica ? diferencia >= 0 : (tipo === 'Saving' || tipo === 'Avoidance')
                 return (
                     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.85)', zIndex: 9999, padding: '2rem' }}>
                         <div className="modal-content animate-scale-in" style={{ background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: '16px', maxWidth: '480px', width: '100%', padding: '2rem', color: 'hsl(var(--foreground))', position: 'relative' }}>
@@ -517,6 +529,11 @@ export default function AdminDashboard() {
                                     <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Finalizar Gestión</h2>
                                     <p style={{ margin: 0, fontSize: '0.8rem', opacity: 0.5 }}>{selectedRequest.ticket} · {selectedRequest.titulo}</p>
                                 </div>
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'hsl(var(--muted))', borderRadius: '0.75rem', padding: '0.75rem 1rem', marginBottom: '1rem' }}>
+                                <span style={{ fontSize: '0.8rem', opacity: 0.7, display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Wallet size={14} /> Presupuesto del solicitante</span>
+                                <span style={{ fontWeight: 700 }}>{tienePresupuesto ? `$${presupuesto.toLocaleString()}` : 'No registrado'}</span>
                             </div>
 
                             <div className="form-group" style={{ marginBottom: '1rem' }}>
@@ -544,21 +561,22 @@ export default function AdminDashboard() {
                                     <option value="Saving">Saving (Ahorro vs Presupuesto)</option>
                                     <option value="Avoidance">Avoidance (Prevención de alza / Mejor que mercado)</option>
                                     <option value="Cost Overrun">Cost Overrun (Sobrecosto vs Presupuesto)</option>
+                                    <option value="No aplica">No aplica (Compra normal, sin ahorro ni avoidance)</option>
                                 </select>
                             </div>
 
                             {hasValues && (
-                                <div style={{ background: tipo === 'Cost Overrun' ? 'rgba(239,68,68,0.08)' : tipo === 'Saving' ? 'rgba(16,185,129,0.08)' : 'rgba(245,158,11,0.08)', border: `1px solid ${tipo === 'Cost Overrun' ? '#ef4444' : tipo === 'Saving' ? '#10b981' : '#f59e0b'}`, borderRadius: '0.75rem', padding: '1rem', marginBottom: '1.5rem' }}>
+                                <div style={{ background: `${colorResultado}14`, border: `1px solid ${colorResultado}`, borderRadius: '0.75rem', padding: '1rem', marginBottom: '1.5rem' }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', opacity: 0.7, marginBottom: '0.5rem' }}>
                                         <span>Presupuesto estimado</span><span>${presupuesto.toLocaleString()}</span>
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', opacity: 0.7, marginBottom: '0.75rem' }}>
                                         <span>Valor real de compra</span><span>${valorCompra.toLocaleString()}</span>
                                     </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: tipo === 'Cost Overrun' ? '#ef4444' : tipo === 'Saving' ? '#10b981' : '#f59e0b' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: colorResultado }}>
                                         <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                                            {tipo === 'Saving' || tipo === 'Avoidance' ? <TrendingDown size={16} /> : <TrendingUp size={16} />}
-                                            {tipo}
+                                            {bajaCosto ? <TrendingDown size={16} /> : <TrendingUp size={16} />}
+                                            {etiquetaResultado}
                                         </span>
                                         <span>{diferencia >= 0 ? '+' : '-'}${Math.abs(diferencia).toLocaleString()}</span>
                                     </div>
@@ -861,6 +879,17 @@ export default function AdminDashboard() {
                                 </label>
                                 <div style={{ fontSize: '1rem', fontWeight: 500 }}>
                                     {selectedRequest.fecha_entrega_requerida ? new Date(selectedRequest.fecha_entrega_requerida).toLocaleDateString() : 'No especificada'}
+                                </div>
+                            </div>
+
+                            <div className="detail-item" style={{ gridColumn: 'span 2' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', opacity: 0.6, fontSize: '0.8rem', marginBottom: '0.5rem' }}>
+                                    <CreditCard size={14} /> Presupuesto Estimado
+                                </label>
+                                <div style={{ fontSize: '1.1rem', fontWeight: 600 }}>
+                                    {selectedRequest.presupuesto_estimado != null
+                                        ? `$${Number(selectedRequest.presupuesto_estimado).toLocaleString()}`
+                                        : 'No registrado'}
                                 </div>
                             </div>
 
